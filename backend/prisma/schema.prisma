@@ -1,0 +1,420 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Enums ───────────────────────────────────────────────────────────────────
+
+enum Role {
+  ADMIN
+  DELIVERY_BOY
+  CUSTOMER
+}
+
+enum OrderStatus {
+  PENDING
+  ACCEPTED
+  PREPARING
+  PACKED
+  OUT_FOR_DELIVERY
+  DELIVERED
+  CANCELLED
+  RETURNED
+}
+
+enum PaymentMethod {
+  CASH
+  UPI
+  GOOGLE_PAY
+  PHONEPE
+  PAYTM
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  REFUNDED
+}
+
+enum DeliveryBoyStatus {
+  AVAILABLE
+  BUSY
+  OFFLINE
+}
+
+enum DeliveryAssignmentStatus {
+  ASSIGNED
+  IN_PROGRESS
+  COMPLETED
+  FAILED
+}
+
+enum NotificationType {
+  NEW_ORDER
+  PAYMENT_SUCCESS
+  LOW_STOCK
+  DELIVERY_ASSIGNED
+  DELIVERY_COMPLETED
+  GENERAL
+}
+
+enum StockChangeType {
+  PURCHASE
+  SALE
+  ADJUSTMENT
+  RETURN
+  WASTE
+}
+
+enum ExpenseCategory {
+  FUEL
+  SALARY
+  RENT
+  UTILITIES
+  SUPPLIES
+  MAINTENANCE
+  OTHER
+}
+
+// ─── Users & Auth ────────────────────────────────────────────────────────────
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  password      String
+  name          String
+  phone         String?
+  role          Role      @default(CUSTOMER)
+  isActive      Boolean   @default(true)
+  rememberToken String?
+  lastLoginAt   DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  customer      Customer?
+  deliveryBoy   DeliveryBoy?
+  auditLogs     AuditLog[]
+  notifications Notification[]
+
+  @@index([email])
+  @@index([role])
+  @@map("users")
+}
+
+// ─── Customers ───────────────────────────────────────────────────────────────
+
+model Customer {
+  id            String   @id @default(cuid())
+  userId        String?  @unique
+  name          String
+  phone         String   @unique
+  whatsapp      String?
+  houseName     String?
+  street        String?
+  landmark      String?
+  pincode       String?
+  mapLocation   String?
+  latitude      Float?
+  longitude     Float?
+  notes         String?
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  user   User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+  orders Order[]
+
+  @@index([phone])
+  @@index([name])
+  @@index([pincode])
+  @@map("customers")
+}
+
+// ─── Categories & Products ───────────────────────────────────────────────────
+
+model Category {
+  id          String    @id @default(cuid())
+  name        String    @unique
+  malayalamName String?
+  description String?
+  image       String?
+  sortOrder   Int       @default(0)
+  isActive    Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  products Product[]
+
+  @@map("categories")
+}
+
+model Product {
+  id            String   @id @default(cuid())
+  name          String
+  malayalamName String?
+  image         String?
+  categoryId    String
+  description   String?
+  pricePerKg    Decimal  @db.Decimal(10, 2)
+  availableStock Decimal @default(0) @db.Decimal(10, 3)
+  minimumOrder  Decimal  @default(0.5) @db.Decimal(10, 3)
+  offerPrice    Decimal? @db.Decimal(10, 2)
+  barcode       String?  @unique
+  status        Boolean  @default(true)
+  isPopular     Boolean  @default(false)
+  isTodaySpecial Boolean @default(false)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  category     Category      @relation(fields: [categoryId], references: [id])
+  orderItems   OrderItem[]
+  stockHistory StockHistory[]
+
+  @@index([name])
+  @@index([categoryId])
+  @@index([isPopular])
+  @@index([isTodaySpecial])
+  @@map("products")
+}
+
+// ─── Orders ──────────────────────────────────────────────────────────────────
+
+model Order {
+  id              String      @id @default(cuid())
+  orderNumber     String      @unique
+  customerId      String
+  status          OrderStatus @default(PENDING)
+  subtotal        Decimal     @db.Decimal(10, 2)
+  taxAmount       Decimal     @default(0) @db.Decimal(10, 2)
+  discountAmount  Decimal     @default(0) @db.Decimal(10, 2)
+  deliveryCharge  Decimal     @default(0) @db.Decimal(10, 2)
+  netAmount       Decimal     @db.Decimal(10, 2)
+  notes           String?
+  deliveryOtp     String?
+  otpVerified     Boolean     @default(false)
+  signatureImage  String?
+  deliveryPhoto   String?
+  deliveredAt     DateTime?
+  cancelledAt     DateTime?
+  cancelReason    String?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  customer            Customer             @relation(fields: [customerId], references: [id])
+  items               OrderItem[]
+  payment             Payment?
+  deliveryAssignment  DeliveryAssignment?
+
+  @@index([orderNumber])
+  @@index([customerId])
+  @@index([status])
+  @@index([createdAt])
+  @@map("orders")
+}
+
+model OrderItem {
+  id          String  @id @default(cuid())
+  orderId     String
+  productId   String
+  productName String
+  quantity    Decimal @db.Decimal(10, 3)
+  pricePerKg  Decimal @db.Decimal(10, 2)
+  totalPrice  Decimal @db.Decimal(10, 2)
+
+  order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id])
+
+  @@index([orderId])
+  @@map("order_items")
+}
+
+// ─── Payments ────────────────────────────────────────────────────────────────
+
+model Payment {
+  id            String        @id @default(cuid())
+  orderId       String        @unique
+  method        PaymentMethod
+  status        PaymentStatus @default(PENDING)
+  amount        Decimal       @db.Decimal(10, 2)
+  transactionId String?
+  receiptNumber String?       @unique
+  paidAt        DateTime?
+  notes         String?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([status])
+  @@index([method])
+  @@map("payments")
+}
+
+// ─── Delivery ────────────────────────────────────────────────────────────────
+
+model DeliveryBoy {
+  id            String            @id @default(cuid())
+  userId        String            @unique
+  photo         String?
+  name          String
+  phone         String            @unique
+  vehicleNumber String?
+  licenseNumber String?
+  status        DeliveryBoyStatus @default(AVAILABLE)
+  isActive      Boolean           @default(true)
+  currentLat    Float?
+  currentLng    Float?
+  lastLocationAt DateTime?
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  user        User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  assignments DeliveryAssignment[]
+
+  @@index([status])
+  @@map("delivery_boys")
+}
+
+model DeliveryAssignment {
+  id            String                   @id @default(cuid())
+  orderId       String                   @unique
+  deliveryBoyId String
+  status        DeliveryAssignmentStatus @default(ASSIGNED)
+  sortOrder     Int                      @default(0)
+  assignedAt    DateTime                 @default(now())
+  startedAt     DateTime?
+  arrivedAt     DateTime?
+  completedAt   DateTime?
+  notes         String?
+
+  order       Order       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  deliveryBoy DeliveryBoy @relation(fields: [deliveryBoyId], references: [id])
+
+  @@index([deliveryBoyId])
+  @@index([status])
+  @@map("delivery_assignments")
+}
+
+// ─── Settings ────────────────────────────────────────────────────────────────
+
+model Settings {
+  id              String  @id @default(cuid())
+  shopName        String  @default("Kerala Fish Delivery")
+  gstNumber       String?
+  address         String?
+  phone           String?
+  email           String?
+  upiQrImage      String?
+  businessLogo    String?
+  billFooter      String?
+  deliveryCharge  Decimal @default(50) @db.Decimal(10, 2)
+  taxRate         Decimal @default(5) @db.Decimal(5, 2)
+  workingHours    String?
+  currency        String  @default("INR")
+  language        String  @default("en")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@map("settings")
+}
+
+// ─── Expenses ────────────────────────────────────────────────────────────────
+
+model Expense {
+  id          String          @id @default(cuid())
+  title       String
+  category    ExpenseCategory
+  amount      Decimal         @db.Decimal(10, 2)
+  description String?
+  expenseDate DateTime        @default(now())
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  @@index([expenseDate])
+  @@index([category])
+  @@map("expenses")
+}
+
+// ─── Stock History ───────────────────────────────────────────────────────────
+
+model StockHistory {
+  id          String          @id @default(cuid())
+  productId   String
+  changeType  StockChangeType
+  quantity    Decimal         @db.Decimal(10, 3)
+  previousStock Decimal       @db.Decimal(10, 3)
+  newStock    Decimal         @db.Decimal(10, 3)
+  reference   String?
+  notes       String?
+  createdAt   DateTime        @default(now())
+
+  product Product @relation(fields: [productId], references: [id])
+
+  @@index([productId])
+  @@index([createdAt])
+  @@map("stock_history")
+}
+
+// ─── Notifications ─────────────────────────────────────────────────────────────
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String?
+  type      NotificationType
+  title     String
+  message   String
+  data      Json?
+  isRead    Boolean          @default(false)
+  createdAt DateTime         @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([isRead])
+  @@index([createdAt])
+  @@map("notifications")
+}
+
+// ─── Reports (cached snapshots) ──────────────────────────────────────────────
+
+model Report {
+  id         String   @id @default(cuid())
+  type       String
+  period     String
+  startDate  DateTime
+  endDate    DateTime
+  data       Json
+  createdAt  DateTime @default(now())
+
+  @@index([type])
+  @@index([period])
+  @@index([startDate])
+  @@map("reports")
+}
+
+// ─── Audit Logs ──────────────────────────────────────────────────────────────
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  action    String
+  entity    String
+  entityId  String?
+  oldData   Json?
+  newData   Json?
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([entity])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
